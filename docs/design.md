@@ -132,13 +132,22 @@ LLM 重写代码**可能改错语义**。工具能做的是「把改动摊给你
 
 ## 6. 技术方案
 
+**定位是个人工具，技术栈刻意轻量**：无前端框架、无 Node.js、无构建步骤、无数据库。
+
 | 层 | 选型 | 理由 |
 |---|---|---|
-| 前端 | React + Vite + Monaco + Mermaid | Monaco 是 VS Code 同款编辑器；Mermaid 文本生成流程图 |
-| 后端 | Python + FastAPI | 解析生态最全，单进程够用 |
+| 后端（主语言） | Python + FastAPI | 解析生态最全，单进程够用 |
+| 前端 | 单个 `index.html` + 原生 JS | 界面简单，不需要框架和构建 |
+| 代码高亮 | CodeMirror（CDN） | 轻量，两个 script 标签引入 |
+| 流程图 | Mermaid（CDN） | 文本生成图，与步骤树结构契合 |
 | 解析 | Python `ast` / tree-sitter-bash / sqlglot | 结构化拆解必须靠解析器，不能让 LLM 猜 |
+| diff | Python `difflib` | 标准库自带 |
 | LLM | Ollama 本地默认，可切云端 | 见 §7 |
-| 形态 | 本地 Web 应用 | 零安装、跨平台、调试快；桌面壳后期再说 |
+| 形态 | 本地启动服务，浏览器打开 | 零安装、跨平台、调试快 |
+
+**为什么主语言是 Python**：解析是命门，`ast` / `sqlglot` / `tree-sitter` 全是 Python 库，换语言等于自己造轮子。
+
+**为什么前端不用框架**：界面就是「代码框 + 卡片 + 流程图」，原生 JS 足够。引入 React 需要 Node、构建、依赖管理，对个人工具是纯增加维护成本。
 
 **架构原则**：后端分三块——解析、LLM 调用、规则检测。不过度抽象，复杂了再拆。详见 [架构与模块](architecture.md)。
 

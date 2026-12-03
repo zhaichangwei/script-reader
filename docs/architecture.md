@@ -8,11 +8,11 @@
 
 ```
 ┌─────────────────────────────────────────────┐
-│ 前端 React + Vite                            │
-│  ├─ EditorPanel   Monaco 代码编辑器          │
-│  ├─ FlowPanel     Mermaid 流程图             │
-│  ├─ StepPanel     讲解卡片 / 问题清单 / diff │
-│  └─ TopBar        语言 / 模型 / 操作入口     │
+│ 前端：单个 index.html + 原生 JS              │
+│  （无框架、无构建步骤，CDN 引入库）           │
+│  ├─ CodeMirror   代码高亮与编辑（CDN）        │
+│  ├─ Mermaid      流程图（CDN）               │
+│  └─ 原生 JS      卡片渲染 / 事件 / fetch     │
 └────────────────────┬────────────────────────┘
                      │ HTTP + SSE（流式讲解）
 ┌────────────────────▼────────────────────────┐
@@ -20,11 +20,13 @@
 │  ├─ parser.py    解析 → 步骤树               │
 │  ├─ rules.py     冗余检测 + 风险扫描         │
 │  ├─ llm.py       模型调用 / 提示词 / 流式    │
-│  └─ main.py      路由与编排                  │
+│  └─ app.py       路由 + 托管 index.html      │
 └─────────────────────────────────────────────┘
 ```
 
 **只有三块核心逻辑**：解析、规则、LLM。路由层做编排，不放业务。
+
+**个人工具原则**：不引入前端框架、不需要 Node.js、不需要构建。后端启动后直接服务那个 HTML 文件，浏览器打开即用。
 
 ---
 
@@ -100,34 +102,25 @@ def generate_script(requirement: str, lang: str) -> Iterator[str]: ...
 ```
 script-reader/
 ├── README.md
-├── docs/                      # 设计文档
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── EditorPanel.tsx
-│   │   │   ├── FlowPanel.tsx
-│   │   │   ├── StepPanel.tsx
-│   │   │   └── DiffView.tsx
-│   │   ├── hooks/useSSE.ts
-│   │   ├── api.ts
-│   │   └── App.tsx
-│   ├── package.json
-│   └── vite.config.ts
-├── backend/
-│   ├── main.py                # 路由
-│   ├── parser.py              # 解析（多语言）
-│   ├── rules.py               # 冗余检测 + 风险扫描
-│   ├── llm.py                 # 模型调用与提示词
-│   ├── models.py              # 数据结构
-│   └── requirements.txt
-├── samples/                   # 测试样例脚本
+├── docs/                  # 设计文档
+├── app.py                 # FastAPI 路由 + 托管 index.html
+├── parser.py              # 解析（多语言）
+├── rules.py               # 冗余检测 + 风险扫描
+├── llm.py                 # 模型调用与提示词
+├── models.py              # 数据结构
+├── requirements.txt
+├── static/
+│   └── index.html         # 全部前端（HTML + CSS + 原生 JS）
+├── samples/               # 测试样例脚本
 │   ├── python/
 │   ├── shell/
 │   └── sql/
 └── tests/
 ```
 
-**刻意保持扁平**。等某个模块超过 500 行再考虑拆包。
+**总共 4 个 Python 文件 + 1 个 HTML 文件**。等某个模块超过 500 行再考虑拆。
+
+**启动方式**：`pip install -r requirements.txt` → `python app.py` → 浏览器打开 `http://localhost:8000`。不需要 npm、不需要构建。
 
 ---
 
@@ -144,17 +137,29 @@ script-reader/
 
 ## 5. 依赖
 
+### Python（pip 安装）
+
 | 依赖 | 用途 |
 |---|---|
-| Python ≥ 3.11 | 后端 |
-| FastAPI + uvicorn | API 服务 |
+| Python ≥ 3.11 | 运行环境 |
+| FastAPI + uvicorn | API 服务 + 托管前端 |
 | asttokens | Python 精确行列号 |
 | tree-sitter + tree-sitter-bash | Shell 解析（M3） |
 | sqlglot | SQL 解析（M3） |
-| ollama | 本地模型 |
-| React ≥ 18 / Vite | 前端 |
-| Monaco Editor | 代码编辑 |
-| Mermaid | 流程图 |
+| requests / httpx | 调 Ollama 与云端接口 |
+
+标准库直接用：`ast`（解析）、`difflib`（diff）、`json`、`re`。
+
+### 前端（CDN 引入，无需安装）
+
+| 库 | 用途 |
+|---|---|
+| CodeMirror | 代码高亮与编辑 |
+| Mermaid | 流程图渲染 |
+
+**不需要**：Node.js、npm、React、Vite、TypeScript、构建工具、数据库。
+
+**外部依赖**：Ollama（本地模型运行时，需单独安装并拉取模型）。
 
 ---
 
@@ -162,7 +167,10 @@ script-reader/
 
 | 取舍 | 选择 | 代价 |
 |---|---|---|
-| 后端 Python | 解析生态最全 | 前后端跨语言 |
+| 主语言 Python | 解析生态最全，标准库覆盖 ast/difflib | 前端要用 JS（但量很小） |
+| 前端不用框架 | 零构建、零依赖管理、维护成本最低 | 界面复杂后需手写 DOM 操作 |
 | 单进程不分层 | 开发快、好维护 | 规模大了要重构 |
 | 本地 Web 非桌面 | 零安装、调试快 | 需启动服务 |
-| 不做数据库 | 单用户本地工具无此需求 | 历史记录只存浏览器 |
+| 不做数据库 | 个人工具无此需求 | 历史记录只存浏览器 |
+
+**如果以后界面真的复杂了**（比如加多标签、项目管理），再考虑前端框架。现在不提前付这个成本。

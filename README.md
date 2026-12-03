@@ -49,13 +49,22 @@
 
 ## 技术栈
 
+**个人工具，刻意轻量**：无前端框架、无 Node.js、无构建步骤、无数据库。
+
 | 层 | 选型 |
 |---|---|
-| 前端 | React + Vite + Monaco Editor + Mermaid |
-| 后端 | Python + FastAPI（单进程，不过度分层） |
-| 解析 | Python `ast` / tree-sitter-bash / sqlglot |
+| 后端 | Python + FastAPI（单进程，主语言） |
+| 前端 | 单个 `index.html` + 原生 JS，库走 CDN |
+| 代码高亮 | CodeMirror（CDN） |
+| 流程图 | Mermaid（CDN） |
+| 解析 | Python `ast` / sqlglot / tree-sitter-bash |
+| diff | Python `difflib`（标准库） |
 | 模型 | Ollama 本地默认（`qwen3-coder:30b-a3b`），可切任意 OpenAI 兼容接口 |
-| 形态 | 本地 Web 应用，浏览器打开 |
+| 形态 | 本地启动服务，浏览器打开 |
+
+**为什么主语言是 Python**：解析是这个工具的命门，而 `ast`（Python）、`sqlglot`（SQL）、`tree-sitter`（Shell）全是 Python 库，换语言等于自己造轮子。调模型、做 diff 也都有标准库或成熟库。
+
+**为什么前端不用框架**：界面就是「代码框 + 卡片列表 + 一张流程图」，原生 JS 足够。引入 React 需要装 Node、配构建、管依赖，对个人工具是纯增加的维护成本。
 
 ## 文档
 

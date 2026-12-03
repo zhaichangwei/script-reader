@@ -20,8 +20,8 @@
 
 ## 2. M0 · 骨架
 
-- [ ] 前端初始化（React + Vite + TS），接入 Monaco、Mermaid
-- [ ] 后端初始化（FastAPI），`/api/health` 可用
+- [ ] 前端：单个 `index.html`，CDN 引入 CodeMirror 和 Mermaid（无 Node、无构建）
+- [ ] 后端初始化（FastAPI），`/api/health` 可用，能托管 index.html
 - [ ] 实现数据结构（`models.py`：CodeRange / StepNode / StepTree）
 - [ ] 实现首发语言解析器（`parser.py`）
 - [ ] 实现 `/api/parse`
@@ -35,7 +35,7 @@
 - 10 个样例全部解析成功
 
 **易踩的坑**
-- asttokens 与 Monaco 的行列基准（0-based / 1-based）转换易错位 → 统一 1-based，前端显示时转换
+- asttokens 与 CodeMirror 的行列基准（0-based / 1-based）转换易错位 → 统一 1-based，前端显示时转换
 - Python 3.11+ 的 AST 节点有变化 → 用 `ast.iter_fields()` 通用遍历，不硬编码节点列表
 
 ---
@@ -47,7 +47,7 @@
 - [ ] Ollama 接入（`llm.py`）
 - [ ] 步骤讲解提示词
 - [ ] `/api/explain` SSE 流式
-- [ ] 讲解卡片 + `useSSE` hook
+- [ ] 讲解卡片渲染 + 原生 EventSource 接收 SSE
 - [ ] 卡片 ↔ 代码行双向定位
 - [ ] 整体概览讲解
 - [ ] 停止生成 + 单步重试

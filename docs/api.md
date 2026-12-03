@@ -134,7 +134,7 @@ SSE 返回代码与讲解。生成代码同样过风险扫描。
 | `done` | 全部完成 | `{total_steps, tokens_used, elapsed_ms}` |
 | `error` | 失败 | 错误对象 |
 
-前端 `useSSE` 负责解析、最多 2 次重连、50ms 节流渲染。
+前端用原生 `EventSource` 接收，自行处理最多 2 次重连与 50ms 节流渲染（避免每个 token 都操作 DOM）。
 
 ---
 

@@ -237,22 +237,26 @@ class StepExplain:
 
 ## 5. 前端状态
 
-```typescript
-interface AppState {
-  code: string;
-  language: Language;
-  view: 'read' | 'optimize' | 'write';
-  tree: StepTree | null;
-  explains: Record<string, StepExplain>;
-  issues: Issue[];
-  selectedIssues: string[];
-  patches: Patch[];
-  diff: DiffEntry[];
-  activeStepId: string | null;
-  streaming: boolean;
-  llmConfig: { backend: 'local' | 'cloud'; model: string };
-}
+前端是原生 JS，状态就是一个全局对象：
+
+```javascript
+const state = {
+  code: '',
+  language: 'python',
+  view: 'read',              // read | optimize | write
+  tree: null,
+  explains: {},              // stepId -> StepExplain
+  issues: [],
+  selectedIssues: [],
+  patches: [],
+  diff: [],
+  activeStepId: null,
+  streaming: false,
+  llmConfig: { backend: 'local', model: 'qwen3-coder:30b-a3b' },
+};
 ```
+
+配合几个渲染函数（`renderSteps()`、`renderFlow()`、`renderDiff()`），状态变了手动调对应渲染。不引入响应式框架。
 
 ---
 
