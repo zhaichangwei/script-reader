@@ -16,16 +16,19 @@ description: 脚本阅读器——把陌生 shell 脚本拆成步骤、画流程
 ## 工作流程
 
 ### 1. 获取脚本
-用户直接粘贴(用内容)或给文件路径(读文件)。
+用户直接粘贴(用内容)或给文件路径(读文件)。按扩展名判断语言:`.py` → python,其余 → shell。
 
 ### 2. 跑解析(必须)
 
 ```bash
-# 文件输入
+# 文件输入(自动按扩展名判断语言)
 ~/script-reader/.venv/bin/python ~/.workbuddy/skills/script-reader/scripts/sr_parse.py <文件路径>
 
 # 粘贴内容输入(先写入临时文件)
 ~/script-reader/.venv/bin/python ~/.workbuddy/skills/script-reader/scripts/sr_parse.py /tmp/sr_input.sh
+
+# 强制指定语言
+~/script-reader/.venv/bin/python ~/.workbuddy/skills/script-reader/scripts/sr_parse.py --lang python <文件>
 ```
 
 用户粘贴的长脚本先写到 `/tmp/sr_input.sh` 再跑,避免命令行转义问题。
@@ -63,6 +66,8 @@ cd ~/script-reader && python3 -m venv .venv && \
 
 ## 当前能力边界
 
-- 仅支持 shell;Python/SQL 支持在规划中(仓库 M3 里程碑)
-- 检测规则约 20 条,覆盖常见坑但不保证全;拿不准的明确说"这条要人工确认"
+- **shell**:完整支持(解析 + 风险检测 + 冗余检测 + 优化)
+- **python**:结构拆解 + 基础风险检测(裸 except / eval / os.system / shell=True / 硬编码凭据 / open 未用 with);冗余检测尚未覆盖 Python
+- **SQL**:未支持
+- 检测规则约 25 条,覆盖常见坑但不保证全;拿不准的明确说"这条要人工确认"
 - 网页版在 `~/script-reader`(`.venv/bin/python app.py` → http://localhost:8000),需要交互式逐段点读或接云端模型时引导用户用网页版

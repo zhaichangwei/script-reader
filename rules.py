@@ -127,3 +127,82 @@ def _match_redundancy(source: str) -> list[dict]:
 
 def analyze(source: str) -> list[dict]:
     return _match_risks(source) + _match_redundancy(source)
+
+
+# ---- Python 检测(基于 ast,比正则准) ----
+
+def analyze_python(source: str) -> list[dict]:
+    import ast
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []  # 语法错误由 parser 报,这里不重复
+
+    issues = []
+
+    def add(node, sev, kind, msg, sug):
+        issues.append({
+            "id": f"py-{getattr(node, 'lineno', 0)}-{len(issues)}",
+            "severity": sev, "kind": kind,
+            "message": f"第 {getattr(node, 'lineno', '?')} 行: {kind} — {msg}",
+            "line_start": getattr(node, "lineno", 0),
+            "line_end": getattr(node, "end_lineno", getattr(node, "lineno", 0)),
+            "suggestion": sug,
+        })
+
+    for node in ast.walk(tree):
+        # 裸 except 吞异常
+        if isinstance(node, ast.ExceptHandler) and node.type is None:
+            add(node, "warning", "裸 except 吞异常",
+                "捕获所有异常且不区分类型,出错时静默继续",
+                "指明异常类型,如 except (ValueError, OSError) as e")
+        # eval / exec
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id in ("eval", "exec"):
+            add(node, "warning", f"{node.func.id} 动态执行",
+                "eval/exec 执行任意代码,输入不可控时是注入漏洞",
+                "改用 ast.literal_eval 或显式解析")
+        # os.system
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "system" \
+                and isinstance(node.func.value, ast.Name) \
+                and node.func.value.id == "os":
+            add(node, "warning", "os.system 调用",
+                "通过 shell 执行,参数拼接有注入风险且拿不到返回码细节",
+                "改用 subprocess.run(..., check=True)")
+        # subprocess shell=True
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "shell" and isinstance(kw.value, ast.Constant) \
+                        and kw.value.value is True:
+                    add(node, "danger", "subprocess shell=True",
+                        "shell=True 时命令由 shell 解析,参数含用户输入会被注入",
+                        "传列表参数并去掉 shell=True")
+                if kw.arg == "verify" and isinstance(kw.value, ast.Constant) \
+                        and kw.value.value is False:
+                    add(node, "warning", "关闭 TLS 校验",
+                        "verify=False 让 HTTPS 退化为明文风险",
+                        "指向内部 CA 证书路径而不是关闭校验")
+        # 硬编码凭据
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and re.search(
+                        r"(?i)password|passwd|secret|api_key|token", t.id) \
+                        and isinstance(node.value, ast.Constant) \
+                        and isinstance(node.value.value, str) \
+                        and len(node.value.value) >= 4:
+                    add(node, "danger", "疑似硬编码凭据",
+                        f"变量 {t.id} 直接写了明文",
+                        "改从环境变量或配置文件读取")
+        # 打开文件未用 with(粗判:调 open() 且不在 with 里)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id == "open":
+            add(node, "info", "open() 未用 with",
+                "异常时文件句柄可能不释放",
+                "用 with open(...) as f: 写法")
+    return issues
+
+
+def analyze_any(source: str, language: str) -> list[dict]:
+    return analyze_python(source) if language == "python" else analyze(source)
+

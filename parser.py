@@ -13,6 +13,7 @@ type: command | pipeline | redirect | branch | loop | function | assign | block
 """
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -368,3 +369,165 @@ def to_mermaid(steps: list[StepNode]) -> str:
 
 def parse_shell(source: str) -> dict:
     return ShellParser(source).parse()
+
+
+# ======== Python 解析(标准库 ast,确定性) ========
+
+class PyWalker:
+    """把 Python AST 转成步骤树。只做结构和行号,不做语义猜测。"""
+
+    def __init__(self, source: str):
+        self.source = source
+        self._c = 0
+
+    def _id(self) -> str:
+        self._c += 1
+        return f"p{self._c}"
+
+    def _seg(self, node) -> str:
+        return (ast.get_source_segment(self.source, node) or "").strip()
+
+    def _u(self, node) -> str:
+        try:
+            return ast.unparse(node)
+        except Exception:
+            return "?"
+
+    def _mk(self, node, ntype: str, title: str, detail: str = "",
+            children: Optional[list] = None) -> StepNode:
+        return StepNode(
+            id=self._id(), type=ntype, title=title, detail=detail,
+            line_start=getattr(node, "lineno", 0),
+            line_end=getattr(node, "end_lineno", getattr(node, "lineno", 0)),
+            code=self._seg(node), children=children or [],
+        )
+
+    def body(self, nodes: list) -> list[StepNode]:
+        out = []
+        for n in nodes:
+            r = self.node(n)
+            if isinstance(r, StepNode):
+                out.append(r)
+            elif isinstance(r, list):
+                out.extend(r)
+        return out
+
+    def node(self, n):
+        t = type(n).__name__
+        # 跳过纯 docstring
+        if t == "Expr" and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+            return None
+
+        if t in ("FunctionDef", "AsyncFunctionDef"):
+            args = ", ".join(a.arg for a in n.args.args)
+            prefix = "async 函数" if t == "AsyncFunctionDef" else "函数"
+            doc = ast.get_docstring(n)
+            return self._mk(n, "function", f"{prefix} {n.name}({args})",
+                            doc.splitlines()[0] if doc else "",
+                            self.body(n.body))
+
+        if t == "ClassDef":
+            doc = ast.get_docstring(n)
+            children = self.body([b for b in n.body if not isinstance(b, ast.Pass)])
+            return self._mk(n, "function", f"类 {n.name}",
+                            doc.splitlines()[0] if doc else "", children)
+
+        if t == "Assign":
+            targets = ", ".join(self._u(x) for x in n.targets)
+            if isinstance(n.value, ast.Call):
+                return self._mk(n, "assign",
+                                f"{targets} ← {self._u(n.value.func)}()")
+            return self._mk(n, "assign", f"赋值 {targets}", self._u(n.value)[:60])
+
+        if t in ("AnnAssign", "AugAssign"):
+            return self._mk(n, "assign", f"更新 {self._u(n.target)}",
+                            self._u(n)[:60])
+
+        if t == "If":
+            children = self.body(n.body)
+            if n.orelse:
+                children.append(self._mk(n, "branch", "否则",
+                                         children=self.body(n.orelse)))
+            return self._mk(n, "branch", f"如果 {self._u(n.test)[:50]}",
+                            children=children)
+
+        if t == "For":
+            return self._mk(n, "loop",
+                            f"遍历 {self._u(n.target)} in {self._u(n.iter)[:40]}",
+                            children=self.body(n.body))
+
+        if t == "While":
+            return self._mk(n, "loop", f"当 {self._u(n.test)[:40]}",
+                            children=self.body(n.body))
+
+        if t == "Try":
+            children = self.body(n.body)
+            for h in n.handlers:
+                label = f"捕获 {self._u(h.type)}" if h.type else "捕获所有异常"
+                children.append(self._mk(h, "branch", label,
+                                         children=self.body(h.body)))
+            if n.finalbody:
+                children.append(self._mk(n, "branch", "最终执行 finally",
+                                         children=self.body(n.finalbody)))
+            return self._mk(n, "branch", "尝试执行(try)", children=children)
+
+        if t in ("With", "AsyncWith"):
+            item = self._u(n.items[0].context_expr) if n.items else "?"
+            return self._mk(n, "block", f"用时打开 {item[:40]}",
+                            children=self.body(n.body))
+
+        if t in ("Import", "ImportFrom"):
+            if t == "Import":
+                names = ", ".join(a.name for a in n.names)
+                return self._mk(n, "command", f"导入 {names}")
+            return self._mk(n, "command",
+                            f"从 {n.module} 导入 "
+                            + ", ".join(a.name for a in n.names))
+
+        if t == "Expr" and isinstance(n.value, ast.Call):
+            return self._mk(n, "command", f"调用 {self._u(n.value.func)}()",
+                            self._seg(n)[:70])
+
+        if t == "Return":
+            return self._mk(n, "command",
+                            "返回" + (f" {self._u(n.value)[:40]}" if n.value else ""))
+
+        if t == "Raise":
+            return self._mk(n, "command", "抛出异常")
+
+        if t == "Match":
+            children = [self._mk(c, "branch", f"匹配 {self._u(c.pattern)[:30]}",
+                                 children=self.body(c.body)) for c in n.cases]
+            return self._mk(n, "branch", f"match {self._u(n.subject)[:30]}",
+                            children=children)
+
+        if t in ("Pass", "Global", "Nonlocal", "Break", "Continue"):
+            return None
+
+        if t == "Assert":
+            return self._mk(n, "command", f"断言 {self._u(n.test)[:40]}")
+
+        # 兜底:一句代码
+        return self._mk(n, "command", self._u(n)[:50])
+
+
+def parse_python(source: str) -> dict:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as e:
+        return {
+            "language": "python", "parser": "ast", "steps": [],
+            "mermaid": "", "error": f"语法错误: 第 {e.lineno} 行 {e.msg}",
+            "stats": {"lines": source.count("\n") + 1, "steps": 0},
+        }
+    w = PyWalker(source)
+    steps = w.body(tree.body)
+    return {
+        "language": "python",
+        "parser": "ast",
+        "steps": [s.to_dict() for s in steps],
+        "mermaid": to_mermaid(steps),
+        "stats": {"lines": source.count("\n") + 1,
+                  "steps": sum(1 + len(s.children) for s in steps)},
+    }
+
