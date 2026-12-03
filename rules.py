@@ -203,6 +203,122 @@ def analyze_python(source: str) -> list[dict]:
     return issues
 
 
+# ---- SQL 检测(基于 sqlglot AST,比正则准) ----
+
+def analyze_sql(source: str) -> list[dict]:
+    try:
+        import sqlglot
+        from sqlglot import exp as sql_exp
+    except ImportError:
+        return []
+
+    def add(line: int, sev: str, kind: str, msg: str, sug: str, end: int | None = None):
+        issues.append({
+            "id": f"sql-{line}-{len(issues)}",
+            "severity": sev, "kind": kind,
+            "message": f"第 {line} 行: {kind} — {msg}",
+            "line_start": line,
+            "line_end": end if end else line,
+            "suggestion": sug,
+        })
+
+    # 按分号切分 token,拿到每条语句的起止行与原文,再逐条 parse。
+    # sqlglot 的 tokenize 是模块级函数(内部用默认 Dialect),不能调 Dialect.tokenize。
+    try:
+        toks = sqlglot.tokenize(source)
+    except Exception:
+        toks = []
+    segments = []  # (start_line, end_line, sql_text, tokens)
+    cur = []
+    for t in toks:
+        cur.append(t)
+        if t.token_type == sqlglot.TokenType.SEMICOLON:
+            segments.append(cur)
+            cur = []
+    if cur:
+        segments.append(cur)
+
+    issues = []
+
+    for seg in segments:
+        text = " ".join(tok.text for tok in seg).strip()
+        if not text:
+            continue
+        lo = min(tok.line for tok in seg)
+        hi = max(tok.line for tok in seg)
+        try:
+            node = sqlglot.parse_one(text, read=None)
+        except Exception:
+            # 解析不了的不误报,单条失败不影响整体
+            continue
+
+        t = type(node).__name__
+
+        # 1) DROP 危险操作
+        if t == "Drop":
+            kind = node.args.get("kind")
+            add(lo, "danger", "DROP 删除对象",
+                f"DROP {kind.upper() if kind else 'OBJECT'} 会直接删除,不可逆",
+                "确认对象名与备份;生产环境加 IF EXISTS 前先人工确认")
+
+        # 2) TRUNCATE 清空表
+        if t == "TruncateTable":
+            add(lo, "danger", "TRUNCATE 清空表",
+                "清空整表数据且无法回滚",
+                "确认表名;如只需删部分数据改用 DELETE ... WHERE")
+
+        # 3) 无 WHERE 的 DELETE / UPDATE(全表范围)
+        if t in ("Delete", "Update") and not node.args.get("where"):
+            verb = "删除" if t == "Delete" else "更新"
+            add(lo, "warning", f"{verb}未加 WHERE",
+                f"{verb}语句没有 WHERE 条件,会作用于整张表",
+                f"确认是否真的要对全表 {verb};补上 WHERE 条件")
+
+        # 4) SELECT 无 LIMIT 的大查询
+        if t == "Select":
+            from_ok = bool(node.args.get("from_") or node.args.get("from"))
+            limit = bool(node.args.get("limit"))
+            if from_ok and not limit:
+                add(lo, "info", "SELECT 无 LIMIT",
+                    "未加 LIMIT,大表可能全量扫回",
+                    "按需加 LIMIT,或确认分页/聚合")
+            # 6) SELECT *
+            for star in node.find_all(sql_exp.Star):
+                if not isinstance(star.parent, sql_exp.Count):
+                    add(lo, "info", "SELECT *",
+                        "SELECT * 拉全列,列变更时结果易受影响",
+                        "显式列出需要的列,减少不必要的数据传输")
+                    break
+
+    # 7) 拼接 SQL(字符串拼接 + 关键字,启发式) —— 正则兜底
+    for i, line in enumerate(source.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("--"):
+            continue
+        if re.search(r"(\+|\|\||%)\s*['\"]", line) or \
+                re.search(r"f['\"].*\b(SELECT|INSERT|UPDATE|DELETE|WHERE)\b", line, re.I):
+            add(i, "danger", "拼接 SQL",
+                "用字符串拼接构造 SQL,存在注入风险",
+                "改用参数化查询(占位符 ? / %s / :name)")
+
+    # 8) 恒真条件注入(OR 1=1 / '1'='1' 等) —— 典型注入指纹
+    for i, line in enumerate(source.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("--"):
+            continue
+        if re.search(r"\bOR\s+'?1'?\s*=\s*'?1'?", line, re.I) or \
+                re.search(r"['\"]\s+OR\s+['\"][^'\"]*['\"]\s*=\s*['\"]", line, re.I):
+            add(i, "danger", "疑似 SQL 注入",
+                "WHERE 条件出现恒真式(OR 1=1 / '1'='1'),疑似注入",
+                "条件来自用户输入时必须用参数化查询;审查该条件的来源")
+
+    return issues
+
+
 def analyze_any(source: str, language: str) -> list[dict]:
-    return analyze_python(source) if language == "python" else analyze(source)
+    if language == "python":
+        return analyze_python(source)
+    if language == "sql":
+        return analyze_sql(source)
+    return analyze(source)
 

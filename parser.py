@@ -25,6 +25,14 @@ try:
 except Exception:  # pragma: no cover - 环境缺 tree-sitter 时降级
     HAS_TS = False
 
+try:
+    import sqlglot
+    from sqlglot import exp as _sql_exp
+    HAS_SQLGLOT = True
+except Exception:  # pragma: no cover - 环境缺 sqlglot 时降级
+    HAS_SQLGLOT = False
+    _sql_exp = None
+
 
 @dataclass
 class StepNode:
@@ -530,4 +538,203 @@ def parse_python(source: str) -> dict:
         "stats": {"lines": source.count("\n") + 1,
                   "steps": sum(1 + len(s.children) for s in steps)},
     }
+
+
+# ======== SQL 解析(sqlglot) ========
+
+def _sql_dialect(language: str) -> str | None:
+    """把 language 转成 sqlglot 方言。默认 None(通用方言),尽量兼容各种方言。"""
+    mapping = {
+        "mysql": "mysql", "mariadb": "mysql", "postgres": "postgres",
+        "postgresql": "postgres", "sqlite": "sqlite", "tsql": "tsql",
+        "mssql": "tsql", "bigquery": "bigquery", "snowflake": "snowflake",
+        "oracle": "oracle", "spark": "spark", "hive": "hive",
+    }
+    return mapping.get(language.lower(), None)
+
+
+def _sql_table_name(node) -> str:
+    """从 sqlglot 表达式节点里安全取表名,可能是 str 或嵌套表达式。"""
+    if node is None:
+        return "?"
+    if isinstance(node, str):
+        return node
+    if isinstance(node, _sql_exp.Expression) and node.name:
+        return node.name
+    return node.sql()
+
+
+def _sql_verb_title(t: str) -> str:
+    """把 sqlglot 语句类名转成中文标题。"""
+    mapping = {
+        "Select": "查询", "Insert": "插入", "Update": "更新", "Delete": "删除",
+        "Create": "建表", "Alter": "修改表结构", "Drop": "删除对象",
+        "TruncateTable": "清空表", "Merge": "合并写入", "Transaction": "开始事务",
+        "Commit": "提交事务", "Rollback": "回滚事务", "Set": "设置会话变量",
+        "Use": "切换数据库", "Grant": "授权", "Revoke": "回收权限",
+        "Command": "执行命令", "Comment": "注释", "Lock": "加锁", "Unlock": "解锁",
+        "Copy": "批量导入", "Pivot": "透视", "Unpivot": "逆透视",
+        "Cache": "缓存", "Uncache": "清除缓存", "Explain": "查看执行计划",
+    }
+    return mapping.get(t, t)
+
+
+def _sql_from_clause(node) -> str:
+    """提取 SELECT 的 FROM/多表名,用于标题展示。"""
+    if node is None or not isinstance(node, _sql_exp.Select):
+        return ""
+    try:
+        tables = list(node.find_all(_sql_exp.Table))
+        names = []
+        for t in tables:
+            n = _sql_table_name(t)
+            if n and n not in names:
+                names.append(n)
+        return ", ".join(names)
+    except Exception:
+        return ""
+
+
+class SQLParser:
+    """把 SQL 拆成步骤树(逐语句),行号来自 sqlglot tokenizer 的 token。"""
+
+    def __init__(self, source: str, dialect: str | None = None):
+        self.source = source
+        # None = 让 sqlglot 自动检测方言(无 "generic" 这个方言名)
+        self.dialect = dialect
+        self._counter = 0
+        # 多语句(可能无分号,按换行分隔)需要显式分句:先预拆再逐句 parse。
+        self._segments = self._split()
+
+    def _next_id(self) -> str:
+        self._counter += 1
+        return f"q{self._counter}"
+
+    def _split(self) -> list[tuple[int, int, str]]:
+        """把源码切成语句片段,返回 (start_line, end_line, sql_text)。
+        只在顶层分号处切,字符串/注释内的分号不误切。"""
+        if not HAS_SQLGLOT:
+            # 降级:按分号/换行粗切,保证仍能输出步骤。
+            return [(i, i, l) for i, l in enumerate(self.source.splitlines(), 1)
+                    if l.strip() and not l.strip().startswith("--")]
+        try:
+            if self.dialect:
+                toks = sqlglot.tokenize(self.source, read=self.dialect)
+            else:
+                toks = sqlglot.tokenize(self.source)
+        except Exception:
+            return [(i, i, l) for i, l in enumerate(self.source.splitlines(), 1)
+                    if l.strip()]
+        segs = []
+        cur = []
+        for t in toks:
+            cur.append(t)
+            if t.token_type == sqlglot.TokenType.SEMICOLON:
+                segs.append(cur)
+                cur = []
+        if cur:
+            segs.append(cur)
+        out = []
+        for seg in segs:
+            # 用 token 的字符偏移从原始源码切片,保留原始格式(注释/字符串内分号已由 tokenizer 处理)
+            first, last = seg[0], seg[-1]
+            text = self.source[first.start:last.end + 1].strip()
+            if not text or text.lstrip().startswith("--"):
+                continue
+            lo = min(tok.line for tok in seg)
+            hi = max(tok.line for tok in seg)
+            out.append((lo, hi, text))
+        return out
+
+    def parse(self) -> dict:
+        if not HAS_SQLGLOT:
+            return self._fallback_parse()
+        steps = []
+        errors = []
+        for lo, hi, sql in self._segments:
+            try:
+                node = sqlglot.parse_one(sql, read=self.dialect)
+                if node is None:
+                    continue
+                steps.append(self._statement(node, lo, hi, sql))
+            except Exception as e:
+                # 单条失败不影响其它语句,记一条 error 步骤。
+                steps.append(StepNode(
+                    self._next_id(), "command", f"无法解析 {sql[:50]}",
+                    detail=f"解析错误: {e}", line_start=lo, line_end=hi, code=sql,
+                ))
+                errors.append(f"第 {lo} 行: {e}")
+        result = {
+            "language": "sql",
+            "parser": "sqlglot",
+            "steps": [s.to_dict() for s in steps],
+            "mermaid": to_mermaid(steps),
+            "stats": {
+                "lines": self.source.count("\n") + 1,
+                "statements": len(steps),
+                "steps": len(steps),
+            },
+        }
+        if errors:
+            result["error"] = "; ".join(errors[:3]) + (
+                f" (共 {len(errors)} 条)" if len(errors) > 3 else "")
+        return result
+
+    def _statement(self, node, lo: int, hi: int, sql: str) -> StepNode:
+        t = type(node).__name__
+        title = _sql_verb_title(t)
+        detail = ""
+        if t == "Select":
+            frm = _sql_from_clause(node)
+            tables = frm or "子查询/常量"
+            if node.args.get("where"):
+                tables += " WHERE 过滤"
+            if node.args.get("limit"):
+                tables += " LIMIT 限制"
+            title = f"查询 {tables}"
+        elif t == "Insert":
+            title = f"插入 {_sql_table_name(node.args.get('this'))}"
+        elif t == "Update":
+            title = f"更新 {_sql_table_name(node.args.get('this'))}"
+        elif t == "Delete":
+            title = f"删除 {_sql_table_name(node.args.get('this'))}"
+        elif t == "Create":
+            kind = node.args.get("kind")
+            title = f"建 {kind.upper() if kind else '对象'} {_sql_table_name(node.args.get('this'))}"
+        elif t == "Drop":
+            kind = node.args.get("kind")
+            tables = [x.name for x in node.find_all(_sql_exp.Table) if x.name]
+            target = ", ".join(tables) if tables else _sql_table_name(node.args.get("this"))
+            title = f"删除 {kind.upper() if kind else '对象'} {target}"
+        elif t == "TruncateTable":
+            tables = [x.name for x in node.find_all(_sql_exp.Table) if x.name]
+            title = f"清空表 {', '.join(tables) if tables else _sql_table_name(node.args.get('this'))}"
+        elif t == "Alter":
+            title = f"修改 {_sql_table_name(node.args.get('this'))}"
+        # 截断超长标题(建表语句会把列定义都带进来)
+        if len(title) > 80:
+            title = title[:80] + " …"
+        if len(sql) > 200:
+            detail = sql[:200] + " …"
+        return StepNode(
+            self._next_id(), "command", title, detail=detail,
+            line_start=lo, line_end=hi, code=sql,
+        )
+
+    def _fallback_parse(self) -> dict:
+        steps = []
+        for lo, hi, sql in self._segments:
+            title = sql[:60]
+            steps.append(StepNode(self._next_id(), "command", title,
+                                  line_start=lo, line_end=hi, code=sql))
+        return {
+            "language": "sql", "parser": "sqlglot", "steps": [s.to_dict() for s in steps],
+            "mermaid": to_mermaid(steps),
+            "stats": {"lines": self.source.count("\n") + 1,
+                      "statements": len(steps), "steps": len(steps)},
+        }
+
+
+def parse_sql(source: str, dialect: str | None = None) -> dict:
+    return SQLParser(source, dialect).parse()
 

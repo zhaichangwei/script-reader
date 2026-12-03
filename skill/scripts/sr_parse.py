@@ -2,7 +2,7 @@
 
 用法:
   python sr_parse.py <脚本文件路径>          # 按扩展名自动判断语言
-  python sr_parse.py --lang shell <file>     # 强制指定 shell|python
+  python sr_parse.py --lang sql <file>       # 强制指定 shell|python|sql
   cat xxx.sh | python sr_parse.py            # 从标准输入读(默认 shell)
   python sr_parse.py --issues-only <file>    # 只要检测结果
 
@@ -16,13 +16,15 @@ import sys
 REPO = os.environ.get("SR_REPO", os.path.expanduser("~/script-reader"))
 sys.path.insert(0, REPO)
 
-from parser import parse_python, parse_shell  # noqa: E402
+from parser import parse_python, parse_shell, parse_sql  # noqa: E402
 from rules import analyze_any             # noqa: E402
 
 
 def detect_language(path: str | None) -> str:
     if path and path.lower().endswith(".py"):
         return "python"
+    if path and path.lower().endswith(".sql"):
+        return "sql"
     return "shell"
 
 
@@ -48,7 +50,12 @@ def main():
         print(json.dumps({"error": "输入为空"}, ensure_ascii=False))
         sys.exit(1)
 
-    result = parse_python(code) if language == "python" else parse_shell(code)
+    if language == "python":
+        result = parse_python(code)
+    elif language == "sql":
+        result = parse_sql(code)
+    else:
+        result = parse_shell(code)
     result["issues"] = analyze_any(code, language)
     if issues_only:
         result = {"issues": result["issues"]}

@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import llm
-from parser import parse_python, parse_shell
+from parser import parse_python, parse_shell, parse_sql
 from rules import analyze_any
 
 app = FastAPI(title="脚本阅读器", version="0.1.0")
@@ -106,8 +106,10 @@ def parse(req: ParseReq):
         result = parse_python(code)
     elif req.language == "shell":
         result = parse_shell(code)
+    elif req.language == "sql":
+        result = parse_sql(code)
     else:
-        return {"error": f"暂不支持 {req.language},当前支持 shell / python"}
+        return {"error": f"暂不支持 {req.language},当前支持 shell / python / sql"}
     result["issues"] = analyze_any(code, req.language)
     return result
 

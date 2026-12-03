@@ -1,6 +1,6 @@
 ---
 name: script-reader
-description: 脚本阅读器——把陌生 shell 脚本拆成步骤、画流程图、逐段人话讲解、检测风险与冗余、精简重写。当用户粘贴 shell/bash/sh 脚本要求解释、讲解、分析、优化、精简,或说"看不懂这个脚本""帮我讲讲这个脚本""这个脚本有没有问题"时触发。也用于按需求生成 shell 脚本。
+description: 脚本阅读器——把陌生 shell/bash/python/sql 脚本拆成步骤、画流程图、逐段人话讲解、检测风险与冗余、精简重写。当用户粘贴 shell/bash/sh/python/sql 脚本要求解释、讲解、分析、优化、精简,或说"看不懂这个脚本""帮我讲讲这个脚本""这个脚本有没有问题"时触发。也用于按需求生成 shell 脚本。
 ---
 
 # 脚本阅读器
@@ -16,7 +16,7 @@ description: 脚本阅读器——把陌生 shell 脚本拆成步骤、画流程
 ## 工作流程
 
 ### 1. 获取脚本
-用户直接粘贴(用内容)或给文件路径(读文件)。按扩展名判断语言:`.py` → python,其余 → shell。
+用户直接粘贴(用内容)或给文件路径(读文件)。按扩展名判断语言:`.py` → python,`.sql` → sql,其余 → shell。
 
 ### 2. 跑解析(必须)
 
@@ -68,6 +68,6 @@ cd ~/script-reader && python3 -m venv .venv && \
 
 - **shell**:完整支持(解析 + 风险检测 + 冗余检测 + 优化)
 - **python**:结构拆解 + 基础风险检测(裸 except / eval / os.system / shell=True / 硬编码凭据 / open 未用 with);冗余检测尚未覆盖 Python
-- **SQL**:未支持
+- **sql**:结构拆解 + 风险检测(DROP/TRUNCATE、无 WHERE 的 DELETE/UPDATE、SELECT 无 LIMIT、SELECT *、拼接 SQL 注入);冗余检测尚未覆盖 SQL
 - 检测规则约 25 条,覆盖常见坑但不保证全;拿不准的明确说"这条要人工确认"
 - 网页版在 `~/script-reader`(`.venv/bin/python app.py` → http://localhost:8000),需要交互式逐段点读或接云端模型时引导用户用网页版
