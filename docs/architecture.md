@@ -44,11 +44,11 @@ class BaseParser(ABC):
 
 按语言路由：
 
-| 语言 | 实现 | 阶段 |
+| 语言 | 实现 | 状态 |
 |---|---|---|
-| Python | `ast` + `asttokens` | 首发（若选 Python） |
-| Shell | `tree-sitter` + `tree-sitter-bash` | M3 |
-| SQL | `sqlglot` | M3 |
+| Python | `ast` | ✅ 已实现（结构 + 基础风险） |
+| Shell | `tree-sitter` + `tree-sitter-bash` | ✅ 已实现（完整） |
+| SQL | `sqlglot` | ✅ 已实现（逐语句结构 + 风险） |
 
 **必须提取**：节点类型、精确行列范围、变量读写集、副作用、控制流边。
 
@@ -143,9 +143,8 @@ script-reader/
 |---|---|
 | Python ≥ 3.11 | 运行环境 |
 | FastAPI + uvicorn | API 服务 + 托管前端 |
-| asttokens | Python 精确行列号 |
-| tree-sitter + tree-sitter-bash | Shell 解析（M3） |
-| sqlglot | SQL 解析（M3） |
+| tree-sitter + tree-sitter-bash | Shell 解析 |
+| sqlglot | SQL 解析 |
 | requests / httpx | 调 Ollama 与云端接口 |
 
 标准库直接用：`ast`（解析）、`difflib`（diff）、`json`、`re`。

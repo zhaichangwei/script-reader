@@ -5,13 +5,13 @@ description: 脚本阅读器——把陌生 shell/bash/python/sql 脚本拆成�
 
 # 脚本阅读器
 
-把陌生 shell 脚本变成「步骤拆解 + 流程图 + 人话讲解」,并检测风险冗余、按需精简重写。
+把陌生 shell/bash/python/sql 脚本变成「步骤拆解 + 流程图 + 人话讲解」,并检测风险冗余、按需精简重写。
 
 ## 核心原则
 
 1. **结构判断必须跑脚本,不许凭肉眼猜**。步骤树、行号、风险检测全部来自 `sr_parse.py` 的输出;你的职责是把结构化结果翻译成人话。
 2. **讲解风格**:简体中文、说人话、指出这一步在整体中的作用和坑;不逐字翻译代码;每步不超过 3 句话。
-3. **优化红线**:重写代码必须保持语义不变;`rm`、`kill`、`dd`、`mkfs` 等危险操作原样保留不改动;给出 unified diff 让用户逐行确认,绝不直接说"优化后更安全"这种空话。
+3. **优化红线**:重写代码必须保持语义不变;`rm`、`kill`、`dd`、`mkfs`、`DROP`、`TRUNCATE` 等危险操作原样保留不改动;给出 unified diff 让用户逐行确认,绝不直接说"优化后更安全"这种空话。
 
 ## 工作流程
 
@@ -27,18 +27,18 @@ description: 脚本阅读器——把陌生 shell/bash/python/sql 脚本拆成�
 # 粘贴内容输入(先写入临时文件)
 ~/script-reader/.venv/bin/python ~/.workbuddy/skills/script-reader/scripts/sr_parse.py /tmp/sr_input.sh
 
-# 强制指定语言
+# 强制指定语言(shell|python|sql)
 ~/script-reader/.venv/bin/python ~/.workbuddy/skills/script-reader/scripts/sr_parse.py --lang python <文件>
 ```
 
 用户粘贴的长脚本先写到 `/tmp/sr_input.sh` 再跑,避免命令行转义问题。
 
-若报 `ModuleNotFoundError: tree_sitter`,说明 venv 未建:
+若报 `ModuleNotFoundError: tree_sitter` 或 `ModuleNotFoundError: sqlglot`,说明 venv 未建或依赖不全:
 
 ```bash
 cd ~/script-reader && python3 -m venv .venv && \
   .venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple \
-  fastapi uvicorn tree-sitter tree-sitter-bash requests
+  fastapi uvicorn tree-sitter tree-sitter-bash sqlglot requests
 ```
 
 ### 3. 输出讲解(按此顺序)
@@ -69,5 +69,5 @@ cd ~/script-reader && python3 -m venv .venv && \
 - **shell**:完整支持(解析 + 风险检测 + 冗余检测 + 优化)
 - **python**:结构拆解 + 基础风险检测(裸 except / eval / os.system / shell=True / 硬编码凭据 / open 未用 with);冗余检测尚未覆盖 Python
 - **sql**:结构拆解 + 风险检测(DROP/TRUNCATE、无 WHERE 的 DELETE/UPDATE、SELECT 无 LIMIT、SELECT *、拼接 SQL 注入);冗余检测尚未覆盖 SQL
-- 检测规则约 25 条,覆盖常见坑但不保证全;拿不准的明确说"这条要人工确认"
+- 检测规则约 35 条,覆盖常见坑但不保证全;拿不准的明确说"这条要人工确认"
 - 网页版在 `~/script-reader`(`.venv/bin/python app.py` → http://localhost:8000),需要交互式逐段点读或接云端模型时引导用户用网页版

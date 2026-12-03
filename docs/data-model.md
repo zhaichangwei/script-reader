@@ -75,8 +75,8 @@ class StepType(str, Enum):
     RAISE = "raise"
     TRY = "try"
     IO = "io"
-    SQL_QUERY = "sql_query"     # M3
-    SHELL_CMD = "shell_cmd"     # M3
+    SQL_QUERY = "sql_query"     # SQL 语句（已接入 sqlglot）
+    SHELL_CMD = "shell_cmd"     # Shell 命令（已接入 tree-sitter）
     OTHER = "other"
 ```
 
